@@ -1,56 +1,93 @@
-// src/App.jsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Planeta from './Planeta';
 import Bitacora from './Bitacora';
 
 function App() {
   const [distancia, setDistancia] = useState(0);
   const [combustible, setCombustible] = useState(100);
-  const [estadoNave, setEstadoNave] = useState('En órbita');
+  const [estadoNave, setEstadoNave] = useState('En órbita'); // 'En órbita' | 'Aterrizando' | 'Sin combustible'
   const [planetasVisitados, setPlanetasVisitados] = useState([]);
   const [planetaSeleccionado, setPlanetaSeleccionado] = useState(null);
 
-  // Montaje: iniciar simulación de vuelo
+  const intervaloRef = useRef(null);
+
+  // --- Control del intervalo según estadoNave (NO depende de combustible) ---
   useEffect(() => {
-    console.log('¡El panel de control está listo!');
+    // limpiar intervalo previo si existe
+    if (intervaloRef.current) {
+      clearInterval(intervaloRef.current);
+      intervaloRef.current = null;
+    }
 
-    const intervalo = setInterval(() => {
-      setDistancia(prev => prev + 10); // aumentamos distancia
-      setCombustible(prev => Math.max(prev - 2, 0)); // reducimos combustible sin bajar de 0
-    }, 1000);
+    // Si estamos sin combustible, no iniciar intervalos
+    if (estadoNave === 'Sin combustible') {
+      return;
+    }
 
+    // Crear intervalo según el modo
+    if (estadoNave === 'En órbita') {
+      intervaloRef.current = setInterval(() => {
+        setDistancia(prev => prev + 10); // avanzar
+        setCombustible(prev => Math.max(prev - 1, 0)); // consumo leve
+      }, 1000);
+    } else if (estadoNave === 'Aterrizando') {
+      intervaloRef.current = setInterval(() => {
+        setDistancia(prev => Math.max(prev - 20, 0)); // acercarse
+        setCombustible(prev => Math.max(prev - 3, 0)); // consumo mayor
+      }, 1000);
+    }
+
+    // cleanup al cambiar estadoNave o desmontar
     return () => {
-      clearInterval(intervalo);
-      console.log('El panel de control se ha apagado.');
+      if (intervaloRef.current) {
+        clearInterval(intervaloRef.current);
+        intervaloRef.current = null;
+      }
     };
-  }, []); // [] => solo en montaje y limpieza en desmontaje
+  }, [estadoNave]);
 
-  // Actualización: cuando cambia el combustible
+  // --- Vigilar combustible en un efecto separado ---
+  // Cuando combustible llega a 0: detener intervalo y marcar estado
   useEffect(() => {
-    console.log('¡Combustible actualizado!', combustible);
-    if (combustible === 0) {
-      setEstadoNave('Sin combustible');
+    if (combustible <= 0) {
+      // detener cualquier intervalo en ejecución
+      if (intervaloRef.current) {
+        clearInterval(intervaloRef.current);
+        intervaloRef.current = null;
+      }
+      // actualizar estado si aún no está en "Sin combustible"
+      setEstadoNave(prev => (prev !== 'Sin combustible' ? 'Sin combustible' : prev));
     }
   }, [combustible]);
 
-  // useMemo para memoizar un mensaje derivado de estadoNave
-  const mensajeEstado = useMemo(() => {
-    console.log('Recalculando mensajeEstado'); // verás esto solo cuando cambie estadoNave
-    return `Estado: ${estadoNave}`;
-  }, [estadoNave]);
+  // Mensaje memoizado del estado
+  const mensajeEstado = useMemo(() => `Estado: ${estadoNave}`, [estadoNave]);
 
+  // --- Handlers ---
   const handleAterrizar = () => {
+    // Si no hay combustible o ya está aterrizando, no hacer nada
+    if (combustible <= 0 || estadoNave === 'Aterrizando') return;
+
     setEstadoNave('Aterrizando');
-    const nuevoPlaneta = `Planeta-${Date.now()}`; // nombre temporal único
+    const nuevoPlaneta = `Planeta-${Date.now()}`;
     setPlanetasVisitados(prev => [nuevoPlaneta, ...prev]);
-    // opcional: también podrías abrir la bitácora para añadir detalles
+  };
+
+  const handleVolverOrbita = () => {
+    // Solo permitir volver a órbita si hay combustible
+    if (combustible > 0) {
+      setEstadoNave('En órbita');
+    } else {
+      // si no hay combustible, aseguramos que el estado siga siendo "Sin combustible"
+      setEstadoNave('Sin combustible');
+    }
   };
 
   const onSelectPlanetaDesdeBitacora = (planeta) => {
     setPlanetaSeleccionado(planeta);
-    // podrías también añadirlo a planetasVisitados si quieres
   };
 
+  // --- Render ---
   return (
     <div style={{ padding: 20, fontFamily: 'Inter, Arial, sans-serif' }}>
       <h1>Panel de Control — Explorador Espacial</h1>
@@ -58,16 +95,21 @@ function App() {
       <section style={{ display: 'flex', gap: 20 }}>
         <div style={{ flex: 1, padding: 12, border: '1px solid #ddd', borderRadius: 8 }}>
           <h2>Estado de vuelo</h2>
+
           <p><strong>Distancia:</strong> {distancia} km</p>
           <p><strong>Combustible:</strong> {combustible}%</p>
           <p><strong>{mensajeEstado}</strong></p>
 
           <div style={{ marginTop: 12 }}>
-            <button onClick={handleAterrizar} disabled={combustible <= 0}>
+            <button
+              onClick={handleAterrizar}
+              disabled={combustible <= 0 || estadoNave === 'Aterrizando'}
+            >
               Aterrizar
             </button>
+
             <button
-              onClick={() => { setEstadoNave('En órbita'); }}
+              onClick={handleVolverOrbita}
               style={{ marginLeft: 8 }}
             >
               Cancelar / Volver a órbita
@@ -91,7 +133,9 @@ function App() {
           <h3>Planeta seleccionado en bitácora</h3>
           <strong>{planetaSeleccionado.nombre}</strong>
           <p>{planetaSeleccionado.descripcion}</p>
-          {planetaSeleccionado.imagen && <img src={planetaSeleccionado.imagen} alt={planetaSeleccionado.nombre} style={{ maxWidth: 220 }} />}
+          {planetaSeleccionado.imagen && (
+            <img src={planetaSeleccionado.imagen} alt={planetaSeleccionado.nombre} style={{ maxWidth: 220 }} />
+          )}
           <div style={{ marginTop: 8 }}>
             <button onClick={() => setPlanetaSeleccionado(null)}>Cerrar</button>
           </div>
